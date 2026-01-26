@@ -1,195 +1,292 @@
-// Y-position of the floor (ground level)
-let floorY3;
+// =====================================
+// EMOTIONAL BLOB PLATFORMER — MORE UNCONTROLLED
+// =====================================
 
-// Player character (soft, animated blob)
-let blob3 = {
-  // Position (centre of the blob)
-  x: 80,
-  y: 0,
-
-  // Visual properties
-  r: 26, // Base radius
-  points: 48, // Number of points used to draw the blob
-  wobble: 7, // Edge deformation amount
-  wobbleFreq: 0.9,
-
-  // Time values for breathing animation
-  t: 0,
-  tSpeed: 0.01,
-
-  // Physics: velocity
-  vx: 0, // Horizontal velocity
-  vy: 0, // Vertical velocity
-
-  // Movement tuning
-  accel: 0.55, // Horizontal acceleration
-  maxRun: 4.0, // Maximum horizontal speed
-  gravity: 0.65, // Downward force
-  jumpV: -11.0, // Initial jump impulse
-
-  // State
-  onGround: false, // True when standing on a platform
-
-  // Friction
-  frictionAir: 0.995, // Light friction in air
-  frictionGround: 0.88, // Stronger friction on ground
-};
-
-// List of solid platforms the blob can stand on
-// Each platform is an axis-aligned rectangle (AABB)
+// ---------- GLOBAL STATE ----------
+let blob;
 let platforms = [];
+let gravity = 0.65;
+let baseSpeed = 5;
+let jumpStrength = -12.5;
+let gameState = "intro"; // intro | play | win
+let introStart;
+let topPlatformY;
 
+// ---------- SETUP ----------
 function setup() {
-  createCanvas(640, 360);
-
-  // Define the floor height
-  floorY3 = height - 36;
-
-  noStroke();
-  textFont("sans-serif");
-  textSize(14);
-
-  // Create platforms (floor + steps)
-  platforms = [
-    { x: 0, y: floorY3, w: width, h: height - floorY3 }, // floor
-    { x: 120, y: floorY3 - 70, w: 120, h: 12 }, // low step
-    { x: 300, y: floorY3 - 120, w: 90, h: 12 }, // mid step
-    { x: 440, y: floorY3 - 180, w: 130, h: 12 }, // high step
-    { x: 520, y: floorY3 - 70, w: 90, h: 12 }, // return ramp
-  ];
-
-  // Start the blob resting on the floor
-  blob3.y = floorY3 - blob3.r - 1;
+  createCanvas(600, 800);
+  resetGame();
 }
 
-function draw() {
-  background(240);
+// ---------- RESET ----------
+function resetGame() {
+  blob = {
+    x: width / 2,
+    y: height - 60,
+    r: 26,
+    vx: 0,
+    vy: 0,
+    onGround: false,
 
-  // --- Draw all platforms ---
-  fill(200);
-  for (const p of platforms) {
-    rect(p.x, p.y, p.w, p.h);
-  }
+    // blob shape
+    points: 32,
+    wobble: 6,
+    wobbleFreq: 0.9,
+    t: random(1000),
 
-  // --- Input: left/right movement ---
-  let move = 0;
-  if (keyIsDown(65) || keyIsDown(LEFT_ARROW)) move -= 1; // A or ←
-  if (keyIsDown(68) || keyIsDown(RIGHT_ARROW)) move += 1; // D or →
-  blob3.vx += blob3.accel * move;
+    // emotion
+    frustration: 0, // 0–5
+    maxFrustration: 5,
+    calmTimer: millis(),
+    lastPlatformY: height - 20,
 
-  // --- Apply friction and clamp speed ---
-  blob3.vx *= blob3.onGround ? blob3.frictionGround : blob3.frictionAir;
-  blob3.vx = constrain(blob3.vx, -blob3.maxRun, blob3.maxRun);
-
-  // --- Apply gravity ---
-  blob3.vy += blob3.gravity;
-
-  // --- Collision representation ---
-  // We collide using a rectangle (AABB),
-  // even though the blob is drawn as a circle
-  let box = {
-    x: blob3.x - blob3.r,
-    y: blob3.y - blob3.r,
-    w: blob3.r * 2,
-    h: blob3.r * 2,
+    // DRUNK MOVEMENT
+    driftTimer: 0,
+    driftAmount: 0,
   };
 
-  // --- STEP 1: Move horizontally, then resolve X collisions ---
-  box.x += blob3.vx;
-  for (const s of platforms) {
-    if (overlap(box, s)) {
-      if (blob3.vx > 0) {
-        // Moving right → hit the left side of a platform
-        box.x = s.x - box.w;
-      } else if (blob3.vx < 0) {
-        // Moving left → hit the right side of a platform
-        box.x = s.x + s.w;
-      }
-      blob3.vx = 0;
-    }
-  }
+  platforms = [];
+  generatePlatforms();
 
-  // --- STEP 2: Move vertically, then resolve Y collisions ---
-  box.y += blob3.vy;
-  blob3.onGround = false;
-
-  for (const s of platforms) {
-    if (overlap(box, s)) {
-      if (blob3.vy > 0) {
-        // Falling → land on top of a platform
-        box.y = s.y - box.h;
-        blob3.vy = 0;
-        blob3.onGround = true;
-      } else if (blob3.vy < 0) {
-        // Rising → hit the underside of a platform
-        box.y = s.y + s.h;
-        blob3.vy = 0;
-      }
-    }
-  }
-
-  // --- Convert collision box back to blob centre ---
-  blob3.x = box.x + box.w / 2;
-  blob3.y = box.y + box.h / 2;
-
-  // Keep blob inside the canvas horizontally
-  blob3.x = constrain(blob3.x, blob3.r, width - blob3.r);
-
-  // --- Draw the animated blob ---
-  blob3.t += blob3.tSpeed;
-  drawBlobCircle(blob3);
-
-  // --- HUD ---
-  fill(0);
-  text("Move: A/D or ←/→  •  Jump: Space/W/↑  •  Land on platforms", 10, 18);
+  gameState = "intro";
+  introStart = millis();
 }
 
-// Axis-Aligned Bounding Box (AABB) overlap test
-// Returns true if rectangles a and b intersect
-function overlap(a, b) {
-  return (
-    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+// ---------- PLATFORM GENERATION ----------
+function generatePlatforms() {
+  platforms.push({ x: 0, y: height - 20, w: width, h: 20 });
+
+  let y = height - 120;
+  let dir = 1;
+
+  for (let i = 0; i < 10; i++) {
+    let x = width / 2 + dir * random(90, 150);
+
+    platforms.push({ x, y, w: 100, h: 14 });
+    platforms.push({ x: x - dir * 150, y: y + 45, w: 90, h: 14 });
+
+    y -= 75;
+    dir *= -1;
+  }
+
+  topPlatformY = y + 75;
+}
+
+// ---------- DRAW ----------
+function draw() {
+  background(245);
+
+  if (gameState === "intro") drawIntro();
+  if (gameState === "play") drawGame();
+  if (gameState === "win") drawWin();
+}
+
+// ---------- INTRO (FADE OUT) ----------
+function drawIntro() {
+  let elapsed = millis() - introStart;
+  let alpha = map(elapsed, 0, 5000, 255, 0);
+  alpha = constrain(alpha, 0, 255);
+
+  fill(30, alpha);
+  textAlign(CENTER);
+  textSize(18);
+  text("EMOTIONAL BLOB PLATFORMER", width / 2, height / 2 - 60);
+
+  textSize(14);
+  text(
+    "Move: A / D or ← →\nJump: W / Space / ↑\n\nFalling lowers progress.\nLosing progress builds frustration.\nRegulate emotions to climb calmly.",
+    width / 2,
+    height / 2 + 10,
   );
+
+  if (elapsed > 5000) gameState = "play";
 }
 
-// Draws the blob using Perlin noise for a soft, breathing effect
-function drawBlobCircle(b) {
-  fill(20, 120, 255);
+// ---------- GAME ----------
+function drawGame() {
+  updateEmotion();
+  updatePhysics();
+  drawPlatforms();
+  drawBlob();
+  drawUI();
+  checkWin();
+}
+
+// ---------- PHYSICS ----------
+function updatePhysics() {
+  let speed = baseSpeed;
+
+  // MORE SENSITIVE movement penalty
+  if (blob.frustration >= 4) speed = 3.2;
+  else if (blob.frustration >= 3) speed = 3.8;
+
+  // DRUNK / UNREGULATED MOVEMENT
+  if (blob.frustration > 0) {
+    let drift = map(blob.frustration, 0, blob.maxFrustration, 0, 1.8);
+    blob.driftAmount = drift;
+
+    if (millis() - blob.driftTimer > 60) {
+      blob.vx += random(-drift, drift);
+      blob.driftTimer = millis();
+    }
+  } else {
+    blob.driftAmount = 0;
+  }
+
+  // PLAYER CONTROL (slippery)
+  if (keyIsDown(65) || keyIsDown(LEFT_ARROW)) blob.vx -= speed * 0.2;
+  if (keyIsDown(68) || keyIsDown(RIGHT_ARROW)) blob.vx += speed * 0.2;
+
+  // natural friction
+  blob.vx *= 0.88;
+
+  blob.vy += gravity;
+  blob.x += blob.vx;
+  blob.y += blob.vy;
+
+  // keep blob on screen horizontally
+  blob.x = constrain(blob.x, blob.r, width - blob.r);
+
+  blob.onGround = false;
+
+  for (let p of platforms) {
+    if (
+      blob.x > p.x &&
+      blob.x < p.x + p.w &&
+      blob.y + blob.r > p.y &&
+      blob.y + blob.r < p.y + p.h &&
+      blob.vy > 0
+    ) {
+      blob.y = p.y - blob.r;
+      blob.vy = 0;
+      blob.onGround = true;
+
+      // landing lower than before → frustration
+      let dropDistance = p.y - blob.lastPlatformY;
+
+      if (dropDistance > 5) {
+        if (dropDistance < 40) increaseFrustration(1);
+        else if (dropDistance < 80) increaseFrustration(2);
+        else increaseFrustration(3);
+      }
+
+      blob.lastPlatformY = p.y;
+    }
+  }
+
+  // FALL SAFETY — prevent offscreen
+  if (blob.y > height + 50) {
+    blob.y = height - 60;
+    blob.vy = 0;
+    blob.lastPlatformY = height - 20;
+    increaseFrustration(2);
+  }
+}
+
+// ---------- EMOTION ----------
+function increaseFrustration(amount) {
+  blob.frustration = min(blob.frustration + amount, blob.maxFrustration);
+}
+
+function updateEmotion() {
+  blob.t += 0.01;
+
+  // IF BLOB IS STILL, CALM DOWN FASTER
+  if (abs(blob.vx) < 0.2 && abs(blob.vy) < 0.2) {
+    if (millis() - blob.calmTimer > 600) {
+      blob.frustration = max(blob.frustration - 1, 0);
+      blob.calmTimer = millis();
+    }
+  } else {
+    if (millis() - blob.calmTimer > 1200) {
+      blob.frustration = max(blob.frustration - 1, 0);
+      blob.calmTimer = millis();
+    }
+  }
+}
+
+// ---------- INPUT ----------
+function keyPressed() {
+  if (
+    blob.onGround &&
+    (key === " " || key === "w" || key === "W" || keyCode === UP_ARROW)
+  ) {
+    // slightly unstable jump when frustrated
+    let jitter = blob.frustration > 0 ? random(-1.2, 1.2) : 0;
+    blob.vy = jumpStrength + jitter;
+  }
+}
+
+// ---------- DRAW BLOB ----------
+function drawBlob() {
+  let calm = color(40, 140, 255);
+  let angry = color(230, 60, 60);
+
+  let t = blob.frustration / blob.maxFrustration;
+  let c = lerpColor(calm, angry, t);
+
+  fill(c);
+  noStroke();
   beginShape();
 
-  for (let i = 0; i < b.points; i++) {
-    const a = (i / b.points) * TAU;
+  // wobble increases with frustration
+  let wobbleAmt = blob.wobble + blob.frustration * 2;
 
-    // Noise-based radius offset
-    const n = noise(
-      cos(a) * b.wobbleFreq + 100,
-      sin(a) * b.wobbleFreq + 100,
-      b.t,
+  for (let i = 0; i < blob.points; i++) {
+    let a = (i / blob.points) * TWO_PI;
+    let n = noise(
+      cos(a) * blob.wobbleFreq + 100,
+      sin(a) * blob.wobbleFreq + 100,
+      blob.t,
     );
-
-    const r = b.r + map(n, 0, 1, -b.wobble, b.wobble);
-
-    vertex(b.x + cos(a) * r, b.y + sin(a) * r);
+    let r = blob.r + map(n, 0, 1, -wobbleAmt, wobbleAmt);
+    vertex(blob.x + cos(a) * r, blob.y + sin(a) * r);
   }
 
   endShape(CLOSE);
 }
 
-// Jump input (only allowed when grounded)
-function keyPressed() {
-  if (
-    (key === " " || key === "W" || key === "w" || keyCode === UP_ARROW) &&
-    blob3.onGround
-  ) {
-    blob3.vy = blob3.jumpV;
-    blob3.onGround = false;
+// ---------- PLATFORMS ----------
+function drawPlatforms() {
+  fill(90);
+  for (let p of platforms) rect(p.x, p.y, p.w, p.h);
+}
+
+// ---------- UI ----------
+function drawUI() {
+  fill(0);
+  textAlign(LEFT);
+  textSize(14);
+  text("Frustration: " + blob.frustration + " / 5", 10, 20);
+}
+
+// ---------- WIN ----------
+function checkWin() {
+  if (blob.y < topPlatformY - 30) {
+    gameState = "win";
   }
 }
 
-/* In-class tweaks for experimentation:
-   • Add a new platform:
-     platforms.push({ x: 220, y: floorY3 - 150, w: 80, h: 12 });
+// ---------- WIN SCREEN ----------
+function drawWin() {
+  background(225, 255, 225);
+  textAlign(CENTER);
+  textSize(20);
+  fill(0);
+  text(
+    "Congrats! 🎉\nYou win and know how to regulate your emotions!\nHere’s a cookie 🍪",
+    width / 2,
+    height / 2 - 60,
+  );
 
-   • “Ice” feel → frictionGround = 0.95
-   • “Sand” feel → frictionGround = 0.80
-*/
+  // static cookie
+  fill(200, 150, 80);
+  ellipse(width / 2, height / 2 + 40, 60);
+  fill(120);
+  ellipse(width / 2 - 10, height / 2 + 35, 6);
+  ellipse(width / 2 + 12, height / 2 + 45, 6);
+  ellipse(width / 2 + 5, height / 2 + 28, 6);
+
+  textSize(14);
+  text("Refresh to play again", width / 2, height / 2 + 120);
+}
